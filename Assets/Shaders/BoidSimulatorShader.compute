@@ -1,0 +1,206 @@
+// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain
+#pragma kernel AssignCells
+#pragma kernel UpdateBuffer
+
+#define Deg2Rad 0.017453292
+
+RWStructuredBuffer<int2> _GridCells;
+RWStructuredBuffer<uint> _BoidCell;
+int _HalfCellCountX;
+int _HalfCellCountY;
+int _CellSize;
+int _CellCount;
+
+// Boid Data
+// Write Buffer
+RWStructuredBuffer<float2> _Positions;
+RWStructuredBuffer<float2> _Velocities;
+RWStructuredBuffer<float> _Rotations;
+
+// Read Buffer
+RWStructuredBuffer<float2> _rPositions;
+RWStructuredBuffer<float2> _rVelocities;
+RWStructuredBuffer<float> _rRotations;
+int _BoidCount;
+
+// Boid Paramters
+float _MaxSpeed;
+float _MaxForce;
+float _ViewDistance;
+float _SeperationWeigth;
+float _AlignmentWeigth;
+float _CohesionWeigth;
+float _SeperationRange;
+float _AlignmentRange;
+float _CohesionRange;
+
+// Others
+float2 _ScreenMin;
+float2 _ScreenMax;
+float _DeltaTime;
+
+bool InSqrRange(float2 v, float r);
+float2 ScreenWrap(float2 position);
+float2 ClampMagnitude(float2 vec, float maxLength);
+bool IsBoidInCell(int boidIndex, int gridIndex);
+int ArrayIndexFromCell(int2 cell);
+int2 WorldToCell(float2 position);
+
+[numthreads(64, 1, 1)]
+void CSMain (uint3 id : SV_DispatchThreadID)
+{
+    float2 mPos = _rPositions[id.x];
+    float2 mVel = _rVelocities[id.x];
+    float mRot = _rRotations[id.x];
+
+    float2 totalSeperation = 0;
+    float2 totalAlignment = 0;
+    float2 totalCohesion = 0;
+    uint seperationCount = 0;
+    uint alignmentCount = 0;
+    uint cohesionCount = 0;
+
+    uint sampleCount = 0;
+
+    for (uint i = 0; i < (uint)_BoidCount; i++) 
+    {
+        if (i == id.x) continue;
+        if (sampleCount >= 12) break;
+        if (InSqrRange(mPos - _Positions[i], _ViewDistance)) 
+        {
+            // Apply boid rules
+            float2 v = mPos - _Positions[i];
+
+            if (InSqrRange(v, _SeperationRange)) 
+            {
+                totalSeperation += mPos - _rPositions[i];
+                seperationCount++;
+            }
+            if (InSqrRange(v, _AlignmentRange)) 
+            {
+                totalAlignment += _rVelocities[i];
+                alignmentCount++;
+            }
+            if (InSqrRange(v, _CohesionRange)) 
+            {
+                totalCohesion += _rPositions[i];
+                cohesionCount++;
+            }
+
+            sampleCount++;
+        }
+    }
+
+    float2 steerForce = 0;
+
+    if (alignmentCount > 0) 
+    {
+        float2 avgAlign = totalAlignment / alignmentCount;
+        steerForce += avgAlign * _AlignmentWeigth;
+    }
+    if (seperationCount > 0) 
+    {
+        float2 avgSep = totalSeperation / seperationCount;
+        steerForce += avgSep * _SeperationWeigth;
+    }
+    if (cohesionCount > 0) 
+    {
+        float2 avgCoh = totalCohesion / cohesionCount;
+        steerForce += (avgCoh - mPos) * _CohesionWeigth;
+    }
+
+    steerForce = ClampMagnitude(steerForce, _MaxForce);
+
+    float mass = 1.0f;
+    float2 acceleration = steerForce / mass;
+
+    mVel += acceleration * _DeltaTime;
+    mVel = ClampMagnitude(mVel, _MaxSpeed);
+
+    mPos += mVel * _DeltaTime;
+    mRot = atan2(mVel.y, mVel.x) - (90 * Deg2Rad);
+
+    mPos = ScreenWrap(mPos);
+
+    _Positions[id.x] = mPos;
+    _Velocities[id.x] = mVel;
+    _Rotations[id.x] = mRot;
+}
+
+[numthreads(64, 1, 1)]
+void UpdateBuffer(uint3 id : SV_DispatchThreadID)
+{
+    _rPositions[id.x] = _Positions[id.x];
+    _rVelocities[id.x] = _Velocities[id.x];
+    _rRotations[id.x] = _Rotations[id.x];
+}
+
+[numthreads(64, 1, 1)]
+void AssignCells(uint3 id : SV_DispatchThreadID)
+{
+    for (int i = 0; i < _CellCount; i++) 
+    {
+        if (IsBoidInCell(id.x, i)) 
+        {
+            _BoidCell[id.x] = i;
+            break;
+        }
+    }
+}
+
+bool InSqrRange(float2 v, float r)
+{
+    float sqrDst = v.x * v.x + v.y * v.y;
+    return (sqrDst <= (r * r));
+}
+
+float2 ClampMagnitude(float2 vec, float maxLength)
+{
+    float sqrMag = vec.x * vec.x + vec.y * vec.y;
+    if (sqrMag > (maxLength * maxLength))
+    {
+        return normalize(vec) * maxLength;
+    }
+    return vec;
+}
+
+float2 ScreenWrap(float2 position)
+{
+    float2 newPosition = position;
+
+    if (_ScreenMin.x > position.x) newPosition.x = _ScreenMax.x;
+    else if (_ScreenMax.x < position.x) newPosition.x = _ScreenMin.x;
+
+    if (_ScreenMin.y > position.y) newPosition.y = _ScreenMax.y;
+    else if (_ScreenMax.y < position.y) newPosition.y = _ScreenMin.y;
+
+    return newPosition;
+}
+
+// Grid functions
+bool IsBoidInCell(int boidIndex, int gridIndex)
+{
+    float2 bPos = _Positions[boidIndex];
+    int2 cell = _GridCells[gridIndex];
+
+    float2 cellCenter = cell * _CellSize;
+
+    float2 min = cellCenter - _CellSize;
+    float2 max = cellCenter + _CellSize;
+
+    return min.x <= bPos.x && min.y <= bPos.y && max.x >= bPos.x && max.y >= bPos.y;
+}
+
+int ArrayIndexFromCell(int2 cell) 
+{
+    return (cell.y + _HalfCellCountY) * (_HalfCellCountX * 2) + (cell.x + _HalfCellCountX);
+}
+
+int2 WorldToCell(float2 position) 
+{
+    int x = floor(position.x / _CellSize);
+    int y = floor(position.y / _CellSize);
+
+    return int2(x, y);
+}

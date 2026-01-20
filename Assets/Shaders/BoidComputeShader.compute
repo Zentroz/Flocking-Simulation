@@ -1,0 +1,346 @@
+// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain
+
+// Boid Data
+struct Boid
+{
+    float3 position;
+    float3 direction;
+    float3 velocity;
+    float4 worldRot;
+};
+
+// Flocking Data
+struct FlockData
+{
+    int boidsNearby;
+    float3 cohesion;
+    float3 alignment;
+    float3 seperation;
+};
+
+// RayHit
+struct Hit
+{
+    bool isHit;
+    float3 hitPoint;
+    float disance;
+    float3 direction;
+};
+
+// Boids Buffer
+RWStructuredBuffer<Boid> _Boids;
+int _Size;
+
+// Boid Settings
+float _MinSpeed;
+float _MaxSpeed;
+float _SteerForce;
+float _ViewDist;
+float _AvoidDist;
+
+// Obstacle Map
+Texture2D<float4> _ObstacleMap; // Obstacle texture
+int _MapGridSizeX;
+int _MapGridSizeY;
+float _CellSize;
+
+// Other
+float _DeltaTime;
+
+// struct HitData
+// {
+//     float3 position;
+//     float3 hitPoint;
+//     float3 right;
+// };
+
+// RWStructuredBuffer<HitData> _HitData;
+
+FlockData
+CalculateFlockData(uint id);
+float3 SteerTowards(float3 vec, uint id);
+float3 ClampMagnitude(float3 vec, float maxLength);
+float4 RotateAroundZ(float4 v, float angle);
+float3 RotateVectorByQuaternion(float3 v, float4 q);
+int2 WorldToPixelCoord(float3 worldPosition);
+Hit RayCast(float3 origin, float3 direction, float dist);
+float3 ObstacleAvoidDirection(int id, Hit hit);
+Hit WillCollider(int id);
+
+float4 QuaternionFromZRotation(float angle)
+{
+    return float4(0, 0, sin(angle * 0.5), cos(angle * 0.5));
+}
+
+[numthreads(64, 1, 1)] void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    Boid boid = _Boids[id.x];
+
+    float3 velocity = boid.velocity;
+
+    float3 acceleration = 0;
+
+    float3 avoidForce = 0;
+
+    float angle = 0;
+
+    float3 right = RotateVectorByQuaternion(normalize(boid.velocity), QuaternionFromZRotation(90));
+
+    // _HitData[id.x].right = right;
+
+    // Side Wall Check
+    float wallAvoidForce = 2;
+
+    if (RayCast(boid.position, right, 1).isHit)
+    {
+        acceleration += SteerTowards(-right, id.x) * wallAvoidForce;
+    }
+    else if (RayCast(boid.position, -right, 1).isHit)
+    {
+        acceleration += SteerTowards(right, id.x) * wallAvoidForce;
+    }
+
+    Hit hit = WillCollider(id.x);
+
+    if (hit.isHit)
+    {
+        acceleration -= velocity * 0.3;
+
+        float3 avoidDir = ObstacleAvoidDirection((int)id.x, hit);
+        // avoidForce += SteerTowards(avoidDir, id.x) * 8;
+        avoidForce -= boid.velocity * 0.5;
+        avoidForce += avoidDir * 3;
+
+        // angle = atan2(avoidDir.y, avoidDir.x) - 90;
+
+        // _HitData[id.x].position = boid.position;
+        // _HitData[id.x].hitPoint = hit.hitPoint;
+    }
+    else
+    {
+        // _HitData[id.x].position = boid.position;
+        // _HitData[id.x].hitPoint = boid.position;
+    }
+
+    FlockData data = CalculateFlockData(id.x);
+
+    float3 flockingForce = 0;
+    if (data.boidsNearby > 0)
+    {
+        float3 avgPosition = data.cohesion / data.boidsNearby;
+
+        float3 offset = avgPosition - boid.position;
+
+        flockingForce += SteerTowards(offset, id.x);
+        flockingForce += SteerTowards(data.alignment, id.x);
+        flockingForce += SteerTowards(data.seperation, id.x);
+    }
+
+    if (length(avoidForce) > 0.01)
+    {
+        acceleration += avoidForce;
+    }
+    else
+    {
+        acceleration += flockingForce;
+    }
+
+    // acceleration += avoidForce + flockingForce;
+
+    velocity += acceleration * _DeltaTime;
+
+    float speed = length(velocity);
+
+    float3 dir = velocity / speed;
+    boid.direction = dir;
+
+    speed = clamp(speed, _MinSpeed, _MaxSpeed);
+
+    velocity = dir * speed;
+
+    boid.position += velocity * _DeltaTime;
+
+    boid.velocity = velocity;
+
+    float2 rotationDir = normalize(velocity).xy;
+
+    angle = atan2(rotationDir.y, rotationDir.x) - 90;
+
+    boid.worldRot = QuaternionFromZRotation(angle);
+
+    _Boids[id.x] = boid;
+}
+
+FlockData CalculateFlockData(uint id)
+{
+    FlockData data;
+
+    data.seperation = 0;
+    data.alignment = 0;
+    data.cohesion = 0;
+    data.boidsNearby = 0;
+
+    for (int i = 0; i < _Size; i++)
+    {
+        if ((int)id == i)
+            continue;
+
+        Boid other = _Boids[i];
+        float3 offset = other.position - _Boids[id].position;
+        float sqrDst = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
+
+        if (sqrDst < _ViewDist * _ViewDist)
+        {
+            data.boidsNearby += 1;
+            data.cohesion += other.position;
+            data.alignment += other.direction;
+
+            if (sqrDst < _AvoidDist * _AvoidDist)
+            {
+                data.seperation -= offset / sqrDst;
+            }
+        }
+    };
+
+    return data;
+}
+
+float3 SteerTowards(float3 vec, uint id)
+{
+    float3 v = normalize(vec) * _MaxSpeed - _Boids[id].velocity;
+    return ClampMagnitude(vec, _SteerForce);
+}
+
+float3 ClampMagnitude(float3 vec, float maxLength)
+{
+    float sqrMag = vec.x * vec.x + vec.y * vec.y + vec.z * vec.z;
+    if (sqrMag > maxLength * maxLength)
+    {
+        return normalize(vec) * maxLength;
+    }
+    return vec;
+}
+
+float4 RotateAroundZ(float4 v, float angle)
+{
+    float s = sin(angle);
+    float c = cos(angle);
+
+    float2 xy = mul(float2x2(c, -s, s, c), v.xy);
+    v.x = xy.x;
+    v.y = xy.y;
+
+    return v;
+}
+
+float3 black = float3(0, 0, 0);
+float3 white = float3(1, 1, 1);
+
+Hit RayCast(float3 origin, float3 direction, float dist)
+{
+    Hit hit;
+    hit.direction = direction;
+    hit.disance = dist;
+
+    float step = _CellSize * 0.5;
+
+    for (float t = 0.0; t <= dist; t += step)
+    {
+        // float length = lerp(0, dist, t);
+
+        float3 currentPosition = origin + direction * t;
+
+        int2 cell = WorldToPixelCoord(currentPosition);
+
+        float3 color = _ObstacleMap.Load(int3(cell.x, cell.y, 0)).xyz;
+
+        if (color.x == 0 && color.y == 0 && color.z == 0)
+        {
+            hit.isHit = true;
+            hit.hitPoint = currentPosition;
+            hit.disance = length(currentPosition - origin);
+            return hit;
+        }
+    }
+
+    hit.isHit = false;
+    return hit;
+}
+
+float3 RotateVectorByQuaternion(float3 v, float4 q)
+{
+    // q = (x, y, z, w)
+    float3 t = 2.0f * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+Hit WillCollider(int id)
+{
+    Boid boid = _Boids[id];
+
+    return RayCast(boid.position, normalize(boid.velocity), _ViewDist);
+}
+
+float AngleBetweenVectors(float3 a, float3 b)
+{
+    return acos(dot(a, b) / (length(a) * length(b)));
+}
+
+float3 ObstacleAvoidDirection(int id, Hit hit)
+{
+    float3 boidDir = normalize(_Boids[id].velocity);
+
+    float3 right = RotateVectorByQuaternion(boidDir, QuaternionFromZRotation(90));
+
+    float3 hitDir = hit.direction;
+
+    // Empty space check
+    Hit leftRay = RayCast(_Boids[id].position, -right, _ViewDist);
+    Hit rightRay = RayCast(_Boids[id].position, right, _ViewDist);
+
+    float seperationLeft = dot(hitDir, -right);
+    float seperationRight = dot(hitDir, right);
+
+    if (!leftRay.isHit && !rightRay.isHit)
+    {
+        if (seperationLeft < seperationRight)
+            return -right;
+        else
+            return right;
+    }
+
+    if (!leftRay.isHit)
+        return -right;
+    else if (!rightRay.isHit)
+        return right;
+
+    return boidDir;
+}
+
+float InverseLerp(float a, float b, float val)
+{
+    return (val - a) / (b - a);
+}
+
+float2 WorldToPercent(float3 position)
+{
+    float2 worldSize = float2((float)_MapGridSizeX * _CellSize, (float)_MapGridSizeY * _CellSize);
+
+    float2 bottomLeft = -worldSize / 2;
+    float2 topRight = worldSize / 2;
+
+    float percentX = InverseLerp(bottomLeft.x, topRight.x, position.x);
+    float percentY = InverseLerp(bottomLeft.y, topRight.y, position.y);
+
+    return float2(percentX, percentY);
+}
+
+int2 WorldToPixelCoord(float3 worldPosition)
+{
+    float2 percent = WorldToPercent(worldPosition);
+
+    int2 pixelCoord = round(float2(percent.x * _MapGridSizeX, percent.y * _MapGridSizeY));
+
+    return pixelCoord;
+}

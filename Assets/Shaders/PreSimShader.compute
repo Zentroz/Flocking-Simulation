@@ -1,0 +1,39 @@
+// Each #kernel tells which function to compile; you can have many kernels
+#pragma kernel CSMain
+
+struct GridCell 
+{
+    int2 cell;
+    int cellSize;
+    int offset;
+    int count;
+};
+
+RWStructuredBuffer<GridCell> _GridCells;
+RWStructuredBuffer<uint> _CellBoids;
+int _HalfCellCountX;
+int _HalfCellCountY;
+int _CellSize;
+int _CellCount;
+
+// Boid Data
+// Read Buffer
+StructuredBuffer<float2> _Positions;
+StructuredBuffer<float2> _Velocities;
+StructuredBuffer<float> _Rotations;
+
+// Write Buffer
+RWStructuredBuffer<float2> _rPositions;
+RWStructuredBuffer<float2> _rVelocities;
+RWStructuredBuffer<float> _rRotations;
+
+int _BoidCount;
+
+bool IsBoidInCell(int boidIndex, int gridIndex);
+int ArrayIndexFromCell(int2 cell);
+int2 WorldToCell(float2 position);
+
+[numthreads(64, 1, 1)]
+void CSMain (uint3 id : SV_DispatchThreadID)
+{
+}
