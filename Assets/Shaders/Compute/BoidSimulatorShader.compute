@@ -1,16 +1,8 @@
 // Each #kernel tells which function to compile; you can have many kernels
 #pragma kernel CSMain
-#pragma kernel AssignCells
 #pragma kernel UpdateBuffer
 
 #define Deg2Rad 0.017453292
-
-RWStructuredBuffer<int2> _GridCells;
-RWStructuredBuffer<uint> _BoidCell;
-int _HalfCellCountX;
-int _HalfCellCountY;
-int _CellSize;
-int _CellCount;
 
 // Boid Data
 // Write Buffer
@@ -34,6 +26,11 @@ float _CohesionWeigth;
 float _SeperationRange;
 float _AlignmentRange;
 float _CohesionRange;
+
+// Target Follow
+float2 _TargetPosition;
+float _MoveToTargetWeight;
+int _MoveToTarget;
 
 // Others
 float2 _ScreenMin;
@@ -109,6 +106,10 @@ void CSMain (uint3 id : SV_DispatchThreadID)
         float2 avgCoh = totalCohesion / cohesionCount;
         steerForce += (avgCoh - mPos) * _CohesionWeigth;
     }
+    if (_MoveToTarget == 1) {
+        float2 dirToTarget = normalize(_TargetPosition - mPos);
+        steerForce += dirToTarget * _MoveToTargetWeight;
+    }
 
     steerForce = ClampMagnitude(steerForce, _MaxForce);
 
@@ -134,19 +135,6 @@ void UpdateBuffer(uint3 id : SV_DispatchThreadID)
     _rPositions[id.x] = _Positions[id.x];
     _rVelocities[id.x] = _Velocities[id.x];
     _rRotations[id.x] = _Rotations[id.x];
-}
-
-[numthreads(64, 1, 1)]
-void AssignCells(uint3 id : SV_DispatchThreadID)
-{
-    for (int i = 0; i < _CellCount; i++) 
-    {
-        if (IsBoidInCell(id.x, i)) 
-        {
-            _BoidCell[id.x] = i;
-            break;
-        }
-    }
 }
 
 bool InSqrRange(float2 v, float r)
@@ -176,31 +164,4 @@ float2 ScreenWrap(float2 position)
     else if (_ScreenMax.y < position.y) newPosition.y = _ScreenMin.y;
 
     return newPosition;
-}
-
-// Grid functions
-bool IsBoidInCell(int boidIndex, int gridIndex)
-{
-    float2 bPos = _Positions[boidIndex];
-    int2 cell = _GridCells[gridIndex];
-
-    float2 cellCenter = cell * _CellSize;
-
-    float2 min = cellCenter - _CellSize;
-    float2 max = cellCenter + _CellSize;
-
-    return min.x <= bPos.x && min.y <= bPos.y && max.x >= bPos.x && max.y >= bPos.y;
-}
-
-int ArrayIndexFromCell(int2 cell) 
-{
-    return (cell.y + _HalfCellCountY) * (_HalfCellCountX * 2) + (cell.x + _HalfCellCountX);
-}
-
-int2 WorldToCell(float2 position) 
-{
-    int x = floor(position.x / _CellSize);
-    int y = floor(position.y / _CellSize);
-
-    return int2(x, y);
 }

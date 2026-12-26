@@ -4,7 +4,8 @@ using UnityEngine;
 public struct FlockRuleParamters
 {
     public float range;
-    [Range(0f, 2f)]
+    // [Range(0f, 2f)]
+    [Min(0f)]
     public float weight;
 }
 public struct Boid
@@ -13,7 +14,7 @@ public struct Boid
     public Vector2 velocity;
     public float rotation;
 
-    public Boid (Vector2 position, Vector2 velocity, float rotation)
+    public Boid(Vector2 position, Vector2 velocity, float rotation)
     {
         this.position = position;
         this.velocity = velocity;
@@ -23,9 +24,17 @@ public struct Boid
 public struct BoidSetupData
 {
     public uint boidCount;
+    public Bounds worldBounds;
 }
 public struct BoidUpdateData
 {
+    public Bounds worldBounds;
+
+    // Target
+    public Vector2 targetPosition;
+    public bool moveToTarget;
+    public FlockRuleParamters targetFollow;
+
     // Time
     public float deltaTime;
 

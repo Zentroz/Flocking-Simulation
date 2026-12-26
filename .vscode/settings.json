@@ -81,7 +81,7 @@
     },
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
-        "*.sln": "*.csproj",
+        "*.sln": "*.csproj"
     },
-    "dotnet.defaultSolution": "Flocking Simulation.sln"
+    "dotnet.defaultSolution": "Flocking-Simulation.slnx"
 }

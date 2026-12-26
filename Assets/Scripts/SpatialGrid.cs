@@ -34,13 +34,34 @@ public class SpatialGrid<T>
         this.cellSize = cellSize;
     }
 
-    public void Query(Vector2 position, List<T> output, int range = 1)
+    public void Query(Vector2 position, List<T> output, float range)
     {
-        output.Clear();
-
         Vector2Int cell = WorldToCell(position);
 
         if (!spaces.ContainsKey(cell)) return;
+
+        int r = Mathf.CeilToInt(range / cellSize);
+
+        for (int x = -r; x < r; x++)
+        {
+            for (int y = -r; y < r; y++)
+            {
+                if (spaces.TryGetValue(new Vector2Int(cell.x + x, cell.y + y), out var space))
+                    output.AddRange(space.Items);
+            }
+        }
+
+        output.AddRange(spaces[cell].Items);
+    }
+    public bool HasInRange(Vector2 position, float range)
+    {
+        Vector2Int cell = WorldToCell(position);
+
+        if (!spaces.ContainsKey(cell)) return false;
+
+        /*
+
+        float dist = Mathf.CeilToInt(range / cellSize);
 
         for (int i = -range; i <= range; i++)
         {
@@ -52,14 +73,12 @@ public class SpatialGrid<T>
                     output.AddRange(space.Items);
             }
         }
+        */
 
-        foreach (T item in spaces[cell].Items)
-        {
-            output.Add(item);
-        }
+        return spaces[cell].Items.Count > 0;
     }
 
-    public Vector2Int WorldToCell(Vector3 position)
+    private Vector2Int WorldToCell(Vector3 position)
     {
         int x = Mathf.FloorToInt(position.x / cellSize);
         int y = Mathf.FloorToInt(position.y / cellSize);
