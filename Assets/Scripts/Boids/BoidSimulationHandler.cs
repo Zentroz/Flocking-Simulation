@@ -5,7 +5,6 @@ public class BoidSimulationHandler : MonoBehaviour
     public enum SimulationMode { CPU, GPU };
 
     [Header("Boid Settings")]
-    public uint boidCount;
     public float maxSpeed;
     public float maxForce;
     public float viewDistance;
@@ -15,9 +14,11 @@ public class BoidSimulationHandler : MonoBehaviour
     public bool followMouse;
     public FlockRuleParamters follow;
 
+    private uint _boidCount;
     private float _seperationStrength;
     private float _alignmentStrength;
     private float _cohesionStrength;
+    public uint BoidCount => _boidCount;
     public float SeperationStrength
     {
         get
@@ -53,12 +54,16 @@ public class BoidSimulationHandler : MonoBehaviour
     }
 
     [Header("Simulation Settings")]
+    public uint startBoidCount;
+    public uint minBoidCount;
+    public uint maxBoidCount;
     public SimulationMode simulationMode;
     public Bounds worldBounds;
     public GameObject obstacles;
     private BoidSimulator m_Simulator;
 
     private BoidRenderer m_Renderer;
+    private bool stopOnNextFrame;
 
     [Header("GPU Simulation Assets")]
     public ComputeShader computeShader;
@@ -67,6 +72,7 @@ public class BoidSimulationHandler : MonoBehaviour
     private void Awake()
     {
         m_Renderer = FindAnyObjectByType<BoidRenderer>();
+        _boidCount = startBoidCount;
     }
 
     private void Start()
@@ -83,14 +89,23 @@ public class BoidSimulationHandler : MonoBehaviour
         if (simulationMode == SimulationMode.CPU) simulationMode = SimulationMode.GPU;
         else simulationMode = SimulationMode.CPU;
 
-
         CreateSimulation();
+    }
+    public void RestartSimulation()
+    {
+        CreateSimulation();
+    }
+    public void StopSimulation()
+    {
+        stopOnNextFrame = true;
     }
 
     private void OnDisable()
     {
         m_Simulator?.Dispose();
         m_Renderer?.Dispose();
+
+        stopOnNextFrame = true;
     }
 
     public void CreateSimulation()
@@ -111,15 +126,26 @@ public class BoidSimulationHandler : MonoBehaviour
         }
 
         BoidSetupData data;
-        data.boidCount = boidCount;
+        data.boidCount = _boidCount;
         data.worldBounds = worldBounds;
 
         m_Simulator.Setup(data);
-        m_Renderer.Setup(boidCount, m_Simulator.PositionBuffer, m_Simulator.RotationBuffer);
+        m_Renderer.Setup(_boidCount, m_Simulator.PositionBuffer, m_Simulator.RotationBuffer);
     }
 
     private void Update()
     {
+        if (stopOnNextFrame)
+        {
+            m_Simulator?.Dispose();
+            m_Renderer?.Dispose();
+
+            m_Simulator = null;
+            stopOnNextFrame = false;
+
+            return;
+        }
+
         BoidUpdateData data = new()
         {
             worldBounds = worldBounds,
@@ -148,8 +174,16 @@ public class BoidSimulationHandler : MonoBehaviour
             }
         };
 
-        m_Simulator?.Update(data);
-        m_Renderer?.Draw();
+        if (m_Simulator != null)
+        {
+            m_Simulator.Update(data);
+            m_Renderer.Draw();
+        }
+    }
+
+    public void SetBoidCount(uint count)
+    {
+        _boidCount = (uint)Mathf.Clamp(count, minBoidCount, maxBoidCount);
     }
 
     private void OnDrawGizmos()

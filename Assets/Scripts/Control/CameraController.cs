@@ -39,6 +39,6 @@ public class CameraController : MonoBehaviour
     private void OnMove()
     {
         if (!isHoldingLeftClick) return;
-        transform.position = transform.position - Input.mousePositionDelta * moveSpeed * Time.deltaTime;
+        transform.position = transform.position - Input.mousePositionDelta * moveSpeed * _camera.orthographicSize * Time.deltaTime;
     }
 }
