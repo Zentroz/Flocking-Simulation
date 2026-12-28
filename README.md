@@ -28,7 +28,7 @@ The simulation supports real-time switching between CPU and GPU execution, allow
 # Current Performance
 | Title | CPU | GPU |
 | :--- | :---: | :---: |
-| Boids Count | 2,000 | 100,000 |
+| Boids Count | 2,000 | 50,000 |
 | FPS  | 60 (~16 ms) | 60 (~16 ms) |
 
 > ### Test Device Specifications
